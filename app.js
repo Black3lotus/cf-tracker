@@ -25,7 +25,8 @@ let my = { handle: '', gold: {}, cnotes: {}, goals: { rating: 1400, weekly: 10 }
 let photos = {}, ready = false, told = false;
 let creds = null, code = {}; // kept apart from `my`, so backups never contain your API secret
 const save = () => db('my', my).catch(() => say('Could not save in this browser.'));
-const say = m => $('#status').textContent = m;
+let hush;
+const say = m => { clearTimeout(hush); $('#status').textContent = m; if (m && !m.endsWith('…')) hush = setTimeout(() => $('#status').textContent = '', 6000); };
 
 /* ---------- Codeforces API, one request per 2 seconds ---------- */
 let queue = Promise.resolve();
@@ -63,6 +64,7 @@ const pid = p => `${p.contestId}${p.index}`;
 const href = p => String(p.url).startsWith('https://codeforces.com/') ? p.url : `https://codeforces.com/${p.contestId >= 100000 ? `gym/${+p.contestId}/problem` : `problemset/problem/${+p.contestId}`}/${p.index}`;
 const link = p => `<a target="_blank" rel="noopener" href="${esc(href(p))}">${esc(p.name)}</a>`;
 let ME = { subs: [], rating: [] }; // always your own handle
+const rt = r => r ? `<span class="rt r${r < 1200 ? 1 : r < 1400 ? 2 : r < 1600 ? 3 : r < 1900 ? 4 : 5}">${+r}</span>` : '–';
 const solved = (subs = D.subs) => new Map(subs.filter(s => s.verdict === 'OK').map(s => [pid(s.problem), s.problem]));
 const dayKey = t => new Date(t).toDateString();
 
@@ -75,7 +77,7 @@ async function loadUser(h) {
     const subs = await cached('user.status', q, .25);
     Object.assign(D, { sample: false, user, rating, subs });
     if (!my.handle) { my.handle = user.handle; save(); }
-    if (user.handle === my.handle) ME = { subs, rating };
+    if (user.handle === my.handle) { ME = { subs, rating }; tellSensei(); }
     render(); say('');
   } catch (e) { say(`Could not load “${h}”: ${e.message}`); }
 }
@@ -88,7 +90,7 @@ async function loadShared() {
 }
 
 /* ---------- pieces ---------- */
-const table = (head, rows, empty) => rows.length ? `<div class="scroll"><table><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</table></div>` : `<p class="muted">${empty}</p>`;
+const table = (head, rows, empty) => rows.length ? `<div class="scroll"><table><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</table></div>` : `<p class="empty">${empty}</p>`;
 const goldBtn = p => `<button data-gold="${esc(pid(p))}">${my.gold[pid(p)] ? 'Remove Gold' : 'Mark Gold'}</button>`;
 const bars = obj => { const max = Math.max(1, ...Object.values(obj)); return Object.entries(obj).map(([k, v]) => `<div class="bar"><span>${esc(k)}</span><span><i style="width:${v / max * 100}%"></i></span><span>${v}</span></div>`).join('') || '<p class="muted">Nothing solved yet.</p>'; };
 function count(list, keys) {
@@ -102,7 +104,7 @@ function chart() {
   if (!r.length) return '<p class="muted">No rated contests yet.</p>';
   const lo = Math.min(...r) - 100, hi = Math.max(...r) + 100;
   const x = i => 44 + i * 746 / Math.max(1, r.length - 1), y = v => 210 - (v - lo) / (hi - lo) * 195;
-  return `<svg viewBox="0 0 800 220" role="img" aria-label="Rating history">${[lo, (lo + hi) / 2, hi].map(v => `<line x1="44" x2="790" y1="${y(v)}" y2="${y(v)}" stroke="#29282d"/><text x="0" y="${y(v) + 4}">${Math.round(v)}</text>`).join('')}<polyline fill="none" stroke="#a3879f" stroke-width="2" points="${r.map((v, i) => `${x(i)},${y(v)}`)}"/>${r.map((v, i) => `<circle cx="${x(i)}" cy="${y(v)}" r="3" fill="#e8e4dc"><title>${esc(D.rating[i].contestName)}: ${v}</title></circle>`).join('')}</svg>`;
+  return `<svg viewBox="0 0 800 220" role="img" aria-label="Rating history">${[lo, (lo + hi) / 2, hi].map(v => `<line x1="44" x2="790" y1="${y(v)}" y2="${y(v)}" stroke="#29282d"/><text x="0" y="${y(v) + 4}">${Math.round(v)}</text>`).join('')}<polyline fill="none" stroke="#c0303f" stroke-width="2" points="${r.map((v, i) => `${x(i)},${y(v)}`)}"/>${r.map((v, i) => `<circle cx="${x(i)}" cy="${y(v)}" r="3" fill="#e8e4dc"><title>${esc(D.rating[i].contestName)}: ${v}</title></circle>`).join('')}</svg>`;
 }
 function heat() {
   const c = count(D.subs, s => dayKey(s.creationTimeSeconds * 1000));
@@ -115,7 +117,7 @@ function heat() {
       if (d.getMonth() !== last) { last = d.getMonth(); months += `<span style="grid-column:${week}">${d.toLocaleString([], { month: 'short' })}</span>`; }
     }
     const n = c[d.toDateString()] || 0;
-    cells += `<i data-tip="${d.toDateString()}: ${n} submission${n === 1 ? '' : 's'}" ${n ? `style="background:rgba(163,135,159,${Math.min(1, .3 + n * .2)})"` : ''}></i>`;
+    cells += `<i data-tip="${d.toDateString()}: ${n} submission${n === 1 ? '' : 's'}" ${n ? `style="background:rgba(192,48,63,${Math.min(1, .3 + n * .2)})"` : ''}></i>`;
   }
   return `<div class="scroll"><div class="months">${months}</div><div class="heatwrap"><div class="days"><span>Mon</span><span>Wed</span><span>Fri</span></div><div class="heat">${cells}</div></div></div>`;
 }
@@ -184,7 +186,7 @@ const unsolved = list => { const done = solved(ME.subs); return list.filter(p =>
 function browseRows() {
   if (!peer.handle) return '<p class="muted">Enter any handle to browse the problems they solved.</p>';
   const have = new Set((curSet()?.items || []).map(pid)), done = solved(ME.subs), list = browseList();
-  return `<p class="muted">${list.length} of ${peer.problems.length} problems solved by ${esc(peer.handle)}, oldest first. Their first submission: ${peer.start ? new Date(peer.start).toLocaleDateString() : 'none'}.</p><p><button data-act="addall">Add ${unsolved(list).length} unsolved to set</button></p>` + table(['Solved on', 'Problem', 'Rating', 'Topics', 'You', ''], list.slice(0, f.limit).map(p => [new Date(p.at).toLocaleDateString(), link(p), p.rating || '–', esc(p.tags.join(', ')), done.has(pid(p)) ? 'Solved' : 'Open', have.has(pid(p)) ? 'Added' : `<button data-add="${esc(pid(p))}">Add</button>`]), 'No problems match.') + more(list.length);
+  return `<p class="muted">${list.length} of ${peer.problems.length} problems solved by ${esc(peer.handle)}, oldest first. Their first submission: ${peer.start ? new Date(peer.start).toLocaleDateString() : 'none'}.</p><p><button data-act="addall">Add ${unsolved(list).length} unsolved to set</button></p>` + table(['Solved on', 'Problem', 'Rating', 'Topics', 'You', ''], list.slice(0, f.limit).map(p => [new Date(p.at).toLocaleDateString(), link(p), rt(p.rating), esc(p.tags.join(', ')), done.has(pid(p)) ? 'Solved' : 'Open', have.has(pid(p)) ? 'Added' : `<button data-add="${esc(pid(p))}">Add</button>`]), 'No problems match.') + more(list.length);
 }
 function setRows() {
   const set = curSet();
@@ -192,7 +194,7 @@ function setRows() {
   const done = solved(ME.subs);
   const items = set.items.filter(p => !p.auto || inCaps(set, p));
   const list = items.filter(p => (f.show || !done.has(pid(p))) && (!f.srate || p.rating === +f.srate)).sort((a, b) => ((a.rating || 0) - (b.rating || 0)) * (f.sorder === 'asc' ? 1 : -1));
-  return `<h2>${esc(set.name)}: ${items.filter(p => done.has(pid(p))).length} of ${items.length} solved</h2>` + table(['Problem', 'Rating', 'Friends', 'You', ''], list.map(p => [link(p), p.rating || '–', p.by ? `<span data-tip="${esc(p.by.join(', '))}">${p.by.length} friend${p.by.length > 1 ? 's' : ''}</span>` : '–', done.has(pid(p)) ? 'Solved' : 'Open', `<button data-drop="${esc(pid(p))}">Remove</button>`]), 'Nothing to show here.');
+  return `<h2>${esc(set.name)}: ${items.filter(p => done.has(pid(p))).length} of ${items.length} solved</h2>` + table(['Problem', 'Rating', 'Friends', 'You', ''], list.map(p => [link(p), rt(p.rating), p.by ? `<span data-tip="${esc(p.by.join(', '))}">${p.by.length} friend${p.by.length > 1 ? 's' : ''}</span>` : '–', done.has(pid(p)) ? 'Solved' : 'Open', `<button data-drop="${esc(pid(p))}">Remove</button>`]), 'Nothing to show here.');
 }
 async function syncMine() {
   if (!my.handle) return say('Save your handle in Settings to sync.');
@@ -200,7 +202,7 @@ async function syncMine() {
     const q = 'handle=' + encodeURIComponent(my.handle);
     const subs = await api('user.status', q);
     await db('user.status' + q, { at: Date.now(), data: subs });
-    ME.subs = subs;
+    ME.subs = subs; tellSensei();
     if ($('#set')) $('#set').innerHTML = setRows();
     say(`Synced ${my.handle} at ${new Date().toLocaleTimeString()}.`);
   } catch (e) { say(`Sync failed: ${e.message}`); }
@@ -217,6 +219,7 @@ async function loadRival(h) {
     const q = 'handle=' + encodeURIComponent(h);
     rival = { handle: h, subs: await cached('user.status', q, .25), rating: await cached('user.rating', q, 1) };
     render(); say('');
+    window.sensei?.duel(duelData());
   } catch (e) { say(`Could not load “${h}”: ${e.message}`); }
 }
 const midnight = t => new Date(t).setHours(0, 0, 0, 0);
@@ -266,17 +269,24 @@ function duelRating(a, b) {
   if (!all.length) return '<p class="muted">No rated contests in this range.</p>';
   const lo = Math.min(...all.map(c => c.v)) - 100, hi = Math.max(...all.map(c => c.v)) + 100, days = Math.max(1, a.daily.length, b.daily.length);
   const x = d => 40 + d / days * 750, y = v => 200 - (v - lo) / (hi - lo) * 185;
-  return `<svg viewBox="0 0 800 210">${[lo, hi].map(v => `<text x="0" y="${y(v) + 4}">${v}</text>`).join('')}${[[a, '#e8e4dc'], [b, '#a3879f']].map(([s, col]) => `<polyline fill="none" stroke="${col}" stroke-width="2" points="${s.rating.map(c => `${x(c.d)},${y(c.v)}`)}"/>${s.rating.map(c => `<circle cx="${x(c.d)}" cy="${y(c.v)}" r="4" fill="${col}" data-tip="Day ${c.d + 1}: rating ${c.v}"/>`).join('')}`).join('')}</svg>`;
+  return `<svg viewBox="0 0 800 210">${[lo, hi].map(v => `<text x="0" y="${y(v) + 4}">${v}</text>`).join('')}${[[a, '#e8e4dc'], [b, '#c0303f']].map(([s, col]) => `<polyline fill="none" stroke="${col}" stroke-width="2" points="${s.rating.map(c => `${x(c.d)},${y(c.v)}`)}"/>${s.rating.map(c => `<circle cx="${x(c.d)}" cy="${y(c.v)}" r="4" fill="${col}" data-tip="Day ${c.d + 1}: rating ${c.v}"/>`).join('')}`).join('')}</svg>`;
 }
 function duelDaily(a, b) {
   const days = Math.max(a.daily.length, b.daily.length), max = Math.max(1, ...a.daily, ...b.daily), w = 800 / days;
   let out = '';
   for (let d = 0; d < days; d++) {
     const t = a.daily[d] || 0, m = b.daily[d] || 0;
-    out += `<g data-tip="Day ${d + 1}: ${esc(rival.handle)} ${t}, you ${m}"><rect x="${d * w}" y="0" width="${w}" height="200" fill="transparent"/><rect x="${d * w}" y="${100 - t / max * 95}" width="${w * .8}" height="${t / max * 95}" fill="#e8e4dc"/><rect x="${d * w}" y="101" width="${w * .8}" height="${m / max * 95}" fill="#a3879f"/></g>`;
+    out += `<g data-tip="Day ${d + 1}: ${esc(rival.handle)} ${t}, you ${m}"><rect x="${d * w}" y="0" width="${w}" height="200" fill="transparent"/><rect x="${d * w}" y="${100 - t / max * 95}" width="${w * .8}" height="${t / max * 95}" fill="#e8e4dc"/><rect x="${d * w}" y="101" width="${w * .8}" height="${m / max * 95}" fill="#c0303f"/></g>`;
   }
   return `<svg viewBox="0 0 800 200">${out}<line x1="0" x2="800" y1="100.5" y2="100.5" stroke="#8e8a85"/></svg>`;
 }
+function duelData() {
+  if (!my.handle || !rival || !ME.subs.length) return null;
+  const a = stats(rival, Math.max(1, +f.tm || 1), f.ts), b = stats(ME, Math.max(1, +f.mm || 1), f.ms);
+  const top = s => Math.max(0, ...s.list.map(p => p.rating || 0));
+  return { name: rival.handle, rounds: [['Solved', a.list.length, b.list.length], ['Rating', a.rating.at(-1)?.v || 0, b.rating.at(-1)?.v || 0], ['Hardest', top(a), top(b)], ['Active days', a.daily.filter(Boolean).length, b.daily.filter(Boolean).length], ['Streak', a.streak, b.streak]] };
+}
+const tellSensei = () => my.handle && window.sensei?.mine({ handle: my.handle, solved: solved(ME.subs).size, rating: ME.rating.at(-1)?.newRating || 0 });
 let gap = [];
 function compareRows() {
   if (!my.handle) return '<p class="muted">Save your handle in Settings first.</p>';
@@ -293,7 +303,7 @@ function compareRows() {
   const key = `<p class="muted"><b class="them">■</b> ${esc(rival.handle)} &nbsp; <b class="me">■</b> you</p>`;
   return `${key}<section>${table(['', `${esc(rival.handle)}, ${+f.tm} months`, `You, ${+f.mm} months`], labels.map((l, i) => [l, A[i], B[i]]), '')}</section>
   <section><h2>Rating by day</h2>${duelRating(a, b)}</section><section><h2>Submissions per day</h2><p class="muted">Theirs above the line, yours below. Hover for numbers.</p>${duelDaily(a, b)}</section>
-  <section><h2>Solved by problem rating</h2>${columns([{ name: rival.handle, color: '#e8e4dc', data: count(a.list, p => p.rating || 'unrated') }, { name: 'You', color: '#a3879f', data: count(b.list, p => p.rating || 'unrated') }])}</section>
+  <section><h2>Solved by problem rating</h2>${columns([{ name: rival.handle, color: '#e8e4dc', data: count(a.list, p => p.rating || 'unrated') }, { name: 'You', color: '#c0303f', data: count(b.list, p => p.rating || 'unrated') }])}</section>
   <section><h2>Topics, your biggest gaps first</h2>${table(['Topic', 'Theirs', 'Yours', 'Their hardest', 'Your hardest'], topics.map(([t, x, y]) => [esc(t), x, y, ha[t] || '–', hb[t] || '–']), 'No topics yet.')}</section>
   <section><h2>Verdicts</h2>${duelBars(duel(verdicts(a), verdicts(b)))}</section>
   <section><h2>They solved, you have not</h2><div class="filters"><label>Rating ${select('grm', [['eq', 'exactly'], ['min', 'and above'], ['max', 'and below'], ['between', 'between']])}</label><input data-f="gv" type="number" step="100" placeholder="e.g. 1500" aria-label="Rating" value="${esc(f.gv)}"><input data-f="gv2" type="number" step="100" placeholder="Upper (between only)" aria-label="Upper rating" value="${esc(f.gv2)}">${my.sets.length ? select('set', my.sets.map((x, i) => [String(i), x.name])) : ''}</div><div id="gap">${gapRows()}</div></section>`;
@@ -304,7 +314,7 @@ function gapList() {
 }
 function gapRows() {
   const list = gapList(), have = new Set((curSet()?.items || []).map(pid));
-  return `<p><button data-act="gap">Add ${list.filter(p => !have.has(pid(p))).length} to ${esc(curSet()?.name || 'a new set')}</button></p>` + table(['Problem', 'Rating', ''], list.slice(0, f.limit).map(p => [link(p), p.rating || '–', have.has(pid(p)) ? 'Added' : '']), 'No problems match.') + more(list.length);
+  return `<p><button data-act="gap">Add ${list.filter(p => !have.has(pid(p))).length} to ${esc(curSet()?.name || 'a new set')}</button></p>` + table(['Problem', 'Rating', ''], list.slice(0, f.limit).map(p => [link(p), rt(p.rating), have.has(pid(p)) ? 'Added' : '']), 'No problems match.') + more(list.length);
 }
 /* ---------- peers: sheets that fill themselves ---------- */
 const inCaps = (set, p) => (!set.lo || p.rating >= set.lo) && (!set.hi || p.rating <= set.hi);
@@ -361,6 +371,7 @@ function setGold(key, on, p, tell = true) {
     my.trash[key] = my.gold[key]; // notes and photos come back if starred again
     delete my.gold[key];
   }
+  if (tell && on) window.sensei?.say('gold');
   if (tell) window.postMessage({ cpt: 'set', key, on, p: p || (my.gold[key] || my.trash[key])?.p }, location.origin);
 }
 addEventListener('message', e => {
@@ -374,15 +385,51 @@ addEventListener('message', e => {
   if (!told) { told = true; window.postMessage({ cpt: 'have', list: Object.entries(my.gold).map(([key, g]) => ({ key, p: g.p })) }, location.origin); }
   if (changed) { save(); if (!document.activeElement?.matches('textarea, input')) render(); }
 });
-function addByLink() {
-  const m = $('#glink').value.match(/codeforces\.com\/(?:(?:contest|gym)\/(\d+)\/problem|problemset\/(?:problem|gymProblem)\/(\d+)|group\/\w+\/contest\/(\d+)\/problem)\/(\w+)/);
+function fromLink(text, name) {
+  const m = text.match(/codeforces\.com\/(?:(?:contest|gym)\/(\d+)\/problem|problemset\/(?:problem|gymProblem)\/(\d+)|group\/\w+\/contest\/(\d+)\/problem)\/(\w+)/);
   if (!m) return say('Paste the link of a Codeforces problem page.');
   const contestId = +(m[1] || m[2] || m[3]), index = m[4].toUpperCase(), key = contestId + index;
   const known = D.problems.find(p => pid(p) === key) || D.subs.map(x => x.problem).find(p => pid(p) === key);
-  const name = $('#gname').value.trim();
-  setGold(key, true, { ...(known || { contestId, index, tags: [], name: `Problem ${key}` }), ...(name && { name }), url: 'https://' + m[0] });
-  save(); render(); say(`${key} is Gold.`);
+  return { ...(known || { contestId, index, tags: [], name: `Problem ${key}` }), ...(name && { name }), url: 'https://' + m[0] };
 }
+function addByLink() {
+  const p = fromLink($('#glink').value, $('#gname').value.trim());
+  if (!p) return;
+  setGold(pid(p), true, p); save(); render(); say(`${pid(p)} is Gold.`);
+}
+function addToSet() {
+  const set = curSet(), p = fromLink($('#slink').value);
+  if (!p) return;
+  if (set.items.some(x => pid(x) === pid(p))) return say('Already in this set.');
+  set.items.push(p); set.removed = (set.removed || []).filter(k => k !== pid(p)); save(); render();
+  say(solved(ME.subs).has(pid(p)) ? 'Added. You already solved it, so choose “Show solved” to see it.' : `Added ${pid(p)}.`);
+}
+
+/* ---------- gold list ---------- */
+let opened = {}; // { key, tab, note }
+function goldRows() {
+  const all = Object.entries(my.gold), sign = f.gsort === 'desc' ? -1 : 1;
+  const list = all.filter(([, g]) => (!f.gtag || g.p.tags.includes(f.gtag)) && (!f.grate || g.p.rating === +f.grate));
+  if (f.gsort) list.sort((a, b) => ((a[1].p.rating || 0) - (b[1].p.rating || 0)) * sign);
+  if (!list.length) return `<p class="muted">${all.length ? 'No Gold Problems match.' : 'No Gold Problems yet. Use the star, Mark Gold or a link.'}</p>`;
+  return `<div class="scroll"><table><tr><th></th><th>Problem</th><th>Rating</th><th>Topics</th><th>Revision</th><th></th></tr>${list.map(([id, g]) => {
+    const state = !g.due ? 'complete' : g.due <= Date.now() ? 'due now' : 'due ' + new Date(g.due).toLocaleDateString();
+    const btn = (tab, label) => `<button data-panel="${esc(id)}" data-tab="${tab}" aria-expanded="${opened.key === id && opened.tab === tab}">${label}</button>`;
+    return `<tr><td><button class="star" data-gold="${esc(id)}" title="Remove from Gold">★</button></td><td>${link(g.p)}</td><td>${g.rt(p.rating)}</td><td>${esc(g.p.tags.join(', '))}</td>
+      <td>${state}<br><input class="days" type="number" min="1" data-days="${esc(id)}" value="${g.days || ''}" placeholder="3" aria-label="Remind me in days"> days <button data-review="${esc(id)}">Revised</button></td>
+      <td class="acts">${btn('solution', 'Solution')} ${btn('approach', 'Approach')}</td></tr>${opened.key === id ? `<tr><td colspan="6" data-card="${esc(id)}">${panel(id, g)}</td></tr>` : ''}`;
+  }).join('')}</table></div>`;
+}
+function panel(id, g) {
+  if (opened.tab === 'solution') {
+    const sub = ME.subs.find(x => x.verdict === 'OK' && pid(x.problem) === id);
+    const mine = !sub ? '<p class="muted">No accepted submission of yours found.</p>' : code[sub.id] ? `<pre>${esc(code[sub.id])}</pre>` : `<p><a target="_blank" rel="noopener" href="https://codeforces.com/${sub.problem.contestId >= 100000 ? 'gym' : 'contest'}/${+sub.problem.contestId}/submission/${+sub.id}">Open your accepted submission</a></p>`;
+    return mine + (g.code || opened.add ? `<textarea class="code" data-code="${esc(id)}" aria-label="Your code" placeholder="Paste code" spellcheck="false">${esc(g.code)}</textarea>` : '<button data-more="1">+ Code</button>');
+  }
+  const pics = (photos[id] || []).map((src, i) => src.startsWith('data:image/') ? `<figure><img src="${esc(src)}" alt="Approach ${i + 1}"><button data-unphoto="${esc(id)}" data-i="${i}">Delete photo</button></figure>` : '').join('');
+  return (g.note || opened.add ? `<textarea data-note="${esc(id)}" aria-label="Notes" placeholder="Key idea, mistake, what to remember">${esc(g.note)}</textarea>` : '<button data-more="1">+ Note</button>') + `<div class="photos">${pics}</div><label class="muted">+ Photo <input type="file" accept="image/*" multiple data-photo="${esc(id)}"></label>`;
+}
+
 const savePhotos = () => db('photos', photos).catch(() => say('Could not save the photo. Storage may be full.'));
 async function addPhotos(key, files) {
   for (const file of files) {
@@ -403,7 +450,7 @@ addEventListener('paste', e => {
 const rowsFor = { '#compare': () => compareRows(), '#problems': () => problemRows(), '#solutions': solutionRows, '#practice-sets': browseRows };
 
 /* ---------- pages ---------- */
-let f = { q: '', tag: '', min: '', max: '', state: '', group: 'topic', from: '', to: '', all: '', set: '0', tag2: '', min2: '', max2: '', from2: '', to2: '', phase: '', limit: 100, months: '', srate: '', sorder: 'asc', show: '', tm: '5', mm: '4', rmode: 'eq', ts: '', ms: '', grm: 'min', gv: '', gv2: '' };
+let f = { q: '', tag: '', min: '', max: '', state: '', group: 'topic', from: '', to: '', all: '', set: '0', tag2: '', min2: '', max2: '', from2: '', to2: '', phase: '', limit: 100, months: '', gtag: '', grate: '', gsort: '', srate: '', sorder: 'asc', show: '', tm: '5', mm: '4', rmode: 'eq', ts: '', ms: '', grm: 'min', gv: '', gv2: '' };
 const more = n => n > f.limit ? `<p><button data-act="more">Show more (${n - f.limit} left)</button></p>` : '';
 function problemRows() {
   const done = solved(ME.subs);
@@ -415,7 +462,7 @@ function problemRows() {
     (!f.min || p.rating >= +f.min) && (!f.max || p.rating <= +f.max) &&
     (!f.state || (f.state === 'gold' ? my.gold[pid(p)] : done.has(pid(p)) === (f.state === 'solved'))));
   if (f.psort) list.sort((a, b) => ((a.rating || 0) - (b.rating || 0)) * (f.psort === 'asc' ? 1 : -1));
-  return `<p class="muted">${list.length} problems, showing ${Math.min(f.limit, list.length)}</p>` + table(['ID', 'Problem', 'Rating', 'Topics', 'Status', ''], list.slice(0, f.limit).map(p => [esc(pid(p)), link(p), p.rating || '–', esc(p.tags.join(', ')), done.has(pid(p)) ? 'Solved' : 'Open', goldBtn(p)]), 'No problems match these filters.') + more(list.length);
+  return `<p class="muted">${list.length} problems, showing ${Math.min(f.limit, list.length)}</p>` + table(['ID', 'Problem', 'Rating', 'Topics', 'Status', ''], list.slice(0, f.limit).map(p => [esc(pid(p)), link(p), rt(p.rating), esc(p.tags.join(', ')), done.has(pid(p)) ? 'Solved' : 'Open', goldBtn(p)]), 'No problems match these filters.') + more(list.length);
 }
 const select = (name, opts) => `<select data-f="${name}" aria-label="${name}">${opts.map(([v, t]) => `<option value="${esc(v)}" ${f[name] === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
 
@@ -423,9 +470,9 @@ const views = {
   dashboard() {
     const u = D.user;
     return `<section class="lead"><div><p class="muted">${esc(u.handle)} · ${esc(u.rank || 'unrated')}</p><div class="big">${u.rating ?? '–'}</div><p class="muted">Max ${u.maxRating ?? '–'} · ${solved().size} solved</p></div><div>${chart()}</div></section>
-    <div class="cols"><section><h2>Recent submissions</h2>${table(['Problem', 'Verdict', 'When'], D.subs.slice(0, 8).map(s => [link(s.problem), esc((s.verdict || 'TESTING').replaceAll('_', ' ').toLowerCase()), new Date(s.creationTimeSeconds * 1000).toLocaleDateString()]), 'No submissions yet.')}</section>
-    <div><section><h2>Due for revision</h2>${due().slice(0, 5).map(g => `<div class="row">${link(g.p)}<a href="#gold-problems">Review</a></div>`).join('') || '<p class="muted">Nothing due. Mark problems Gold to schedule them.</p>'}</section>
-    <section><h2>Next contests</h2>${upcoming().slice(0, 3).map(c => `<div class="row"><span>${esc(c.name)}</span><span class="muted">${when(c.startTimeSeconds)}</span></div>`).join('') || '<p class="muted">None loaded.</p>'}</section></div></div>
+    <div class="cols today"><section><h2>Due for revision</h2>${due().slice(0, 5).map(g => `<div class="row">${link(g.p)}<a href="#gold-problems">Review</a></div>`).join('') || '<p class="muted">Nothing due. Mark problems Gold to schedule them.</p>'}</section>
+    <section><h2>Next contests</h2>${upcoming().slice(0, 3).map(c => `<div class="row"><span>${esc(c.name)}</span><span class="muted">${when(c.startTimeSeconds)}</span></div>`).join('') || '<p class="muted">None loaded.</p>'}</section></div>
+    <section><h2>Recent submissions</h2>${table(['Problem', 'Verdict', 'When'], D.subs.slice(0, 8).map(s => [link(s.problem), esc((s.verdict || 'TESTING').replaceAll('_', ' ').toLowerCase()), new Date(s.creationTimeSeconds * 1000).toLocaleDateString()]), 'No submissions yet.')}</section>
     <section><h2>Practice, last 12 months</h2>${heat()}</section>`;
   },
   problems() {
@@ -433,12 +480,8 @@ const views = {
     return `<div class="filters"><input data-f="q" placeholder="Search name or ID" value="${esc(f.q)}">${select('tag', [['', 'All topics'], ...tags.map(t => [t, t])])}<input data-f="min" type="number" step="100" placeholder="Min rating" value="${esc(f.min)}"><input data-f="max" type="number" step="100" placeholder="Max rating" value="${esc(f.max)}">${select('state', [['', 'Any status'], ['solved', 'Solved'], ['open', 'Unsolved'], ['gold', 'Gold']])}${select('psort', [['', 'Newest first'], ['asc', 'Rating low to high'], ['desc', 'Rating high to low']])}</div><div id="rows">${problemRows()}</div>`;
   },
   'gold-problems'() {
-    const groups = {};
-    Object.values(my.gold).forEach(g => (f.group === 'topic' ? (g.p.tags.length ? g.p.tags : ['untagged']) : [g.p.rating || 'unrated']).forEach(k => (groups[k] ||= []).push(g)));
-    return `<div class="filters"><input id="glink" placeholder="Paste a problem link (gym works too)" aria-label="Problem link" size="34"><input id="gname" placeholder="Name (optional)" aria-label="Problem name"><button data-act="link">Add as Gold</button></div><div class="filters">${select('group', [['topic', 'Group by topic'], ['rating', 'Group by rating']])}</div>` + (Object.keys(groups).sort().map(k => `<section><h2>${esc(k)}</h2>${groups[k].map(g => {
-      const id = pid(g.p);
-      return `<div class="note" data-card="${esc(id)}">${link(g.p)} <span class="muted">${g.p.rating || ''} · ${!g.due ? 'revision complete' : g.due <= Date.now() ? 'due now' : 'due ' + new Date(g.due).toLocaleDateString()}</span><textarea data-note="${esc(id)}" aria-label="Notes" placeholder="Key idea, mistake, what to remember">${esc(g.note)}</textarea><textarea class="code" data-code="${esc(id)}" aria-label="Code" placeholder="Code" spellcheck="false">${esc(g.code)}</textarea><div class="photos">${(photos[id] || []).map((src, i) => src.startsWith('data:image/') ? `<figure><img src="${esc(src)}" alt="Approach ${i + 1}"><button data-unphoto="${esc(id)}" data-i="${i}">Delete photo</button></figure>` : '').join('')}</div><p><label>Add photo (or paste one here) <input type="file" accept="image/*" multiple data-photo="${esc(id)}"></label></p>${g.due ? `<button data-review="${esc(id)}">Revised</button> ` : ''}${goldBtn(g.p)}</div>`;
-    }).join('')}</section>`).join('') || '<p class="muted">No Gold Problems yet. Mark them from the Problems page.</p>');
+    const tags = [...new Set(Object.values(my.gold).flatMap(g => g.p.tags))].sort();
+    return `<div class="filters"><input id="glink" placeholder="Paste a problem link (gym works too)" aria-label="Problem link" size="34"><input id="gname" placeholder="Name (optional)" aria-label="Problem name"><button data-act="link">Add as Gold</button></div><div class="filters">${select('gtag', [['', 'All topics'], ...tags.map(t => [t, t])])}<input data-f="grate" type="number" step="100" placeholder="Only rating" value="${esc(f.grate)}">${select('gsort', [['', 'Order added'], ['asc', 'Rating low to high'], ['desc', 'Rating high to low']])}</div><div id="glist">${goldRows()}</div>`;
   },
   solutions() {
     return `<div class="filters"><label>From <input type="date" data-f="from" value="${esc(f.from)}"></label><label>To <input type="date" data-f="to" value="${esc(f.to)}"></label>${select('all', [['', 'Accepted only'], ['1', 'All verdicts']])}<button data-act="code">Load my code</button></div><div id="rows">${solutionRows()}</div>`;
@@ -446,7 +489,7 @@ const views = {
   'practice-sets'() {
     const set = curSet();
     return `<div class="filters"><input id="setName" placeholder="New set name" aria-label="New set name"><button data-act="newset">Create set</button>${my.sets.length ? select('set', my.sets.map((x, i) => [String(i), x.name])) + `<button data-rename="${+f.set || 0}">Rename</button>` : ''}</div>
-    <section><div class="filters"><input data-f="srate" type="number" step="100" placeholder="Only rating" value="${esc(f.srate)}">${select('sorder', [['asc', 'Rating low to high'], ['desc', 'Rating high to low']])}${select('show', [['', 'Hide solved'], ['1', 'Show solved']])}<button data-act="sync">Sync</button></div><div id="set">${setRows()}</div></section>
+    <section><div class="filters"><input data-f="srate" type="number" step="100" placeholder="Only rating" value="${esc(f.srate)}">${select('sorder', [['asc', 'Rating low to high'], ['desc', 'Rating high to low']])}${select('show', [['', 'Hide solved'], ['1', 'Show solved']])}<button data-act="sync">Sync</button></div>${set ? '<div class="filters"><input id="slink" placeholder="Paste a problem link" aria-label="Problem link" size="34"><button data-act="setlink">Add by link</button></div>' : ''}<div id="set">${setRows()}</div></section>
     <section><h2>Add from a profile</h2><div class="filters"><input id="peer" placeholder="Any Codeforces handle" aria-label="Profile handle" value="${esc(peer.handle)}"><button data-act="peer">Browse</button><input data-f="tag2" placeholder="Topic" value="${esc(f.tag2)}"><label>Rating ${select('rmode', [['eq', 'exactly'], ['min', 'and above'], ['max', 'and below'], ['between', 'between']])}</label><input data-f="min2" type="number" step="100" placeholder="e.g. 1500" value="${esc(f.min2)}"><input data-f="max2" type="number" step="100" placeholder="Upper (between only)" value="${esc(f.max2)}"></div><div class="filters"><label>Their first <input data-f="months" type="number" min="1" value="${esc(f.months)}" aria-label="Their first months"> months</label><label>From <input type="date" data-f="from2" value="${esc(f.from2)}"></label><label>To <input type="date" data-f="to2" value="${esc(f.to2)}"></label></div><div id="rows">${browseRows()}</div></section>`;
   },
   peers() {
@@ -466,8 +509,8 @@ const views = {
     const mine = new Set(D.rating.map(c => c.contestId));
     const tried = D.subs.map(s => s.problem).concat(D.problems.filter(p => mine.has(p.contestId)));
     const up = [...new Map(tried.filter(p => mine.has(p.contestId) && !done.has(pid(p))).map(p => [pid(p), p])).values()];
-    return `<section><h2>Solved by problem rating</h2>${columns([{ name: D.user.handle, color: '#a3879f', data: count(list, p => p.rating || 'unrated') }])}</section><div class="cols"><section><h2>Solved by topic</h2>${bars(byValue(count(list, p => p.tags)))}</section><div><section><h2>Verdicts</h2>${bars(byValue(count(D.subs, s => (s.verdict || 'TESTING').replaceAll('_', ' ').toLowerCase())))}</section></div></div>
-    <section><h2>Upsolve queue</h2>${table(['Problem', 'Rating', ''], up.slice(0, 30).map(p => [link(p), p.rating || '–', goldBtn(p)]), 'Nothing left to upsolve.')}</section>`;
+    return `<section><h2>Solved by problem rating</h2>${columns([{ name: D.user.handle, color: '#c0303f', data: count(list, p => p.rating || 'unrated') }])}</section><div class="cols"><section><h2>Solved by topic</h2>${bars(byValue(count(list, p => p.tags)))}</section><div><section><h2>Verdicts</h2>${bars(byValue(count(D.subs, s => (s.verdict || 'TESTING').replaceAll('_', ' ').toLowerCase())))}</section></div></div>
+    <section><h2>Upsolve queue</h2>${table(['Problem', 'Rating', ''], up.slice(0, 30).map(p => [link(p), rt(p.rating), goldBtn(p)]), 'Nothing left to upsolve.')}</section>`;
   },
   goals() {
     const week = new Date(); week.setHours(0, 0, 0, 0); week.setDate(week.getDate() - (week.getDay() + 6) % 7);
@@ -478,7 +521,7 @@ const views = {
     return goal('Target rating', 'rating', ME.rating.at(-1)?.newRating || 0) + goal('New problems this week', 'weekly', n);
   },
   settings() {
-    return `<section><h2>Backup</h2><p class="muted">Gold Problems, notes and goals stay in this browser. Export them regularly.</p><div class="filters"><button data-act="export">Export JSON</button><input type="file" id="import" accept=".json" aria-label="Import backup"></div></section><section><h2>Codeforces API key</h2><p class="muted">${creds ? 'A key is saved in this browser.' : 'Needed to show your own code. Create one at codeforces.com/settings/api.'} It is never included in backups.</p><div class="filters"><input id="key" type="password" placeholder="Key" aria-label="API key"><input id="secret" type="password" placeholder="Secret" aria-label="API secret"><button data-act="creds">Save key</button><button data-act="nocreds">Delete key and code</button></div></section><section><h2>My handle</h2><p class="muted">Compare and sync always use this: ${esc(my.handle || 'not set')}</p><div class="filters"><input id="myh" placeholder="Your handle" aria-label="Your handle"><button data-act="myh">Save my handle</button></div></section><section><h2>Sample data</h2><button data-act="forget">Forget handle and show sample data</button></section>`;
+    return `<section><h2>Opening scene</h2><button data-act="replay">Play it again</button></section><section><h2>Backup</h2><p class="muted">Gold Problems, notes and goals stay in this browser. Export them regularly.</p><div class="filters"><button data-act="export">Export JSON</button><input type="file" id="import" accept=".json" aria-label="Import backup"></div></section><section><h2>Codeforces API key</h2><p class="muted">${creds ? 'A key is saved in this browser.' : 'Needed to show your own code. Create one at codeforces.com/settings/api.'} It is never included in backups.</p><div class="filters"><input id="key" type="password" placeholder="Key" aria-label="API key"><input id="secret" type="password" placeholder="Secret" aria-label="API secret"><button data-act="creds">Save key</button><button data-act="nocreds">Delete key and code</button></div></section><section><h2>My handle</h2><p class="muted">Compare and sync always use this: ${esc(my.handle || 'not set')}</p><div class="filters"><input id="myh" placeholder="Your handle" aria-label="Your handle"><button data-act="myh">Save my handle</button></div></section><section><h2>Sample data</h2><button data-act="forget">Forget handle and show sample data</button></section>`;
   }
 };
 const ICONS0 = ['M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z', 'M9 7l-5 5 5 5M15 7l5 5-5 5', 'M12 3l2.7 5.8 6.3.7-4.7 4.3 1.3 6.2-5.6-3.2L6.4 20l1.3-6.2L3 9.5l6.3-.7z', 'M6 3h9l4 4v14H6zM9 12h7M9 16h7', 'M12 3l9 5-9 5-9-5zM3 13l9 5 9-5', 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5', 'M4 20V10M10 20V4M16 20v-7M21 20H3', 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8', 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4'];
@@ -488,8 +531,9 @@ const icon = i => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path 
 function render() {
   const page = PAGES.find(p => '#' + slug(p) === location.hash) || PAGES[0];
   $('#title').textContent = page;
+  queueMicrotask(() => window.sensei?.page(page));
   if (page === 'Practice Sets' && my.lastSet !== f.set) { my.lastSet = f.set; save(); }
-  $('#nav').innerHTML = PAGES.map((p, i) => `<a href="#${slug(p)}" ${p === page ? 'aria-current="page"' : ''}>${icon(i)}${p}</a>`).join('');
+  $('#nav').innerHTML = PAGES.map((p, i) => ({ 1: '<h3>Practice</h3>', 5: '<h3>People</h3>', 7: '<h3>Progress</h3>', 10: '<hr>' }[i] || '') + `<a href="#${slug(p)}" ${p === page ? 'aria-current="page"' : ''}>${icon(i)}${p}</a>`).join('');
   $('#view').innerHTML = (D.sample ? '<p class="muted">Sample data. Enter your handle above to load your own.</p><br>' : '') + views[slug(page)]();
 }
 
@@ -531,7 +575,10 @@ document.addEventListener('pointermove', e => {
 $('#handleForm').onsubmit = e => { e.preventDefault(); const h = e.target.handle.value.trim(); if (h) loadUser(h); };
 onhashchange = () => { f.limit = 100; const m = $('main'); m.style.animation = 'none'; m.offsetWidth; m.style.animation = ''; render(); };
 document.addEventListener('click', e => {
-  const { gold, review, act, add, drop, open, unfriend, rename, unphoto } = e.target.dataset;
+  const { gold, review, act, add, drop, open, unfriend, rename, unphoto, panel: card, tab, more: extra } = e.target.dataset;
+  if (card) { opened = opened.key === card && opened.tab === tab ? {} : { key: card, tab }; $('#glist').innerHTML = goldRows(); return; }
+  if (extra) { opened.add = true; $('#glist').innerHTML = goldRows(); return; }
+  if (act === 'setlink') return addToSet();
   if (e.target.tagName === 'IMG') return e.target.classList.toggle('big');
   if (act === 'link') return addByLink();
   if (unphoto) {
@@ -555,6 +602,7 @@ document.addEventListener('click', e => {
     my.sets.push({ name, items: [], lo, hi, peers: [] }); save(); return render();
   }
   if (act === 'code') return loadCode();
+  if (act === 'replay') return window.playIntro(true);
   if (act === 'sync') return syncMine();
   if (act === 'rival') return loadRival($('#rival').value.trim());
   if (act === 'myh') {
@@ -594,7 +642,7 @@ document.addEventListener('click', e => {
     setGold(gold, !my.gold[gold], D.problems.find(p => pid(p) === gold) || D.subs.map(x => x.problem).find(p => pid(p) === gold));
   } else if (review) {
     const g = my.gold[review];
-    g.stage++; g.due = GAPS[g.stage] ? Date.now() + GAPS[g.stage] * DAY : 0;
+    window.sensei?.say('revised'); g.stage++; g.days = ''; g.due = GAPS[g.stage] ? Date.now() + GAPS[g.stage] * DAY : 0;
   } else if (act === 'export') {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify({ ...my, photos }, null, 2)], { type: 'application/json' }));
@@ -609,12 +657,18 @@ document.addEventListener('input', e => {
   if (snippet) my.gold[snippet].code = e.target.value;
   else if (note) my.gold[note].note = e.target.value;
   else if (cnote) my.cnotes[cnote] = e.target.value;
-  else if (key) { f[key] = e.target.value; f.limit = 100; if (key === 'group' || key === 'set') render(); else if (['grm', 'gv', 'gv2'].includes(key)) $('#gap').innerHTML = gapRows(); else if (['srate', 'sorder', 'show'].includes(key)) $('#set').innerHTML = setRows(); else $('#rows').innerHTML = rowsFor[location.hash](); return; }
+  else if (key) { f[key] = e.target.value; f.limit = 100; if (key === 'group' || key === 'set') render(); else if (['grate'].includes(key)) $('#glist').innerHTML = goldRows(); else if (['gtag', 'gsort'].includes(key)) render(); else if (['grm', 'gv', 'gv2'].includes(key)) $('#gap').innerHTML = gapRows(); else if (['srate', 'sorder', 'show'].includes(key)) $('#set').innerHTML = setRows(); else $('#rows').innerHTML = rowsFor[location.hash](); return; }
   else return;
   save();
 });
 document.addEventListener('change', async e => {
+  if (['tm', 'mm', 'ts', 'ms'].includes(e.target.dataset.f)) window.sensei?.duel(duelData());
   const key = e.target.dataset.goal;
+  const id = e.target.dataset.days;
+  if (id) { // blank means 3 days
+    const n = Math.floor(+e.target.value);
+    my.gold[id].days = n > 0 ? n : ''; my.gold[id].due = Date.now() + (n > 0 ? n : GAPS[0]) * DAY; save(); render();
+  }
   if (e.target.dataset.cap) {
     const [i, k] = e.target.dataset.cap.split(':');
     my.sets[i][k] = +e.target.value || 0; save(); syncPeers();
@@ -631,52 +685,15 @@ document.addEventListener('change', async e => {
   }
 });
 
-/* ---------- the shadow ---------- */
-function shadow() {
-  const c = $('#shade'), x = c.getContext('2d'), still = matchMedia('(prefers-reduced-motion: reduce)');
-  let mx = 0, my_ = 0, px = 0, py = 0;
-  addEventListener('pointermove', e => { mx = e.clientX / innerWidth - .5; my_ = e.clientY / innerHeight - .5; });
-  const size = () => { c.width = innerWidth; c.height = innerHeight; draw(0); };
-  function blob(cx, cy, r, color) {
-    const g = x.createRadialGradient(cx, cy, 0, cx, cy, r);
-    g.addColorStop(0, color); g.addColorStop(1, 'transparent');
-    x.fillStyle = g; x.fillRect(cx - r, cy - r, r * 2, r * 2);
-  }
-  function draw(ms) {
-    const t = still.matches ? 9 : ms / 1000;
-    px += (mx - px) * .05; py += (my_ - py) * .05;
-    x.clearRect(0, 0, c.width, c.height);
-    const rise = .5 + .5 * Math.sin(t / 5);
-    const bx = c.width - 190 + px * 140 + (1 - rise) * 80, by = c.height * .6 + py * 90;
-    blob(bx, by - 40, 430, `rgba(150,112,146,${.22 + rise * .16})`);
-    x.lineCap = 'round';
-    for (let i = 0; i < 14; i++) { // smoke tendrils
-      const a = i / 14 * Math.PI * 2 + Math.sin(t / 6 + i) * .4, len = 190 + Math.sin(t / 2 + i * 1.7) * 70;
-      x.strokeStyle = 'rgba(163,135,159,.16)'; x.lineWidth = 3 + i % 4 * 3;
-      x.beginPath(); x.moveTo(bx, by);
-      x.quadraticCurveTo(bx + Math.cos(a + Math.sin(t / 3 + i) * .9) * len * .7, by + Math.sin(a) * len * .7, bx + Math.cos(a) * len, by + Math.sin(a) * len);
-      x.stroke();
-    }
-    for (let i = 0; i < 8; i++) blob(bx + Math.sin(t / 2.5 + i * 2.1) * 34, by - 110 + i * 34, 62 + i * 9, 'rgba(0,0,0,.85)');
-    if (t % 6 > .25) for (const dx of [-22, 22]) { // eyes, with a blink
-      blob(bx + dx + px * 22, by - 105 + py * 14, 17, `rgba(214,190,210,${.35 + rise * .45})`);
-      blob(bx + dx + px * 22, by - 105 + py * 14, 5, '#f1e6ee');
-    }
-  }
-  let last = 0;
-  const loop = ms => { if (ms - last > 33 && !still.matches) { draw(ms); last = ms; } requestAnimationFrame(loop); };
-  addEventListener('resize', size); size(); requestAnimationFrame(loop);
-}
-
 /* ---------- start ---------- */
 (async () => {
-  shadow();
   try { my = { ...my, ...(await db('my')) }; } catch { say('Browser storage is blocked, so changes will not be saved.'); }
   try { creds = await db('creds'); code = (await db('code')) || {}; } catch {}
   try { photos = (await db('photos')) || {}; } catch {}
   ready = true; window.postMessage({ cpt: 'ready' }, location.origin);
   f.set = my.sets[my.lastSet] ? my.lastSet : '0';
   render();
+  window.sensei?.greet(due().length);
   if (my.handle) await loadUser(my.handle);
   loadShared();
   syncPeers();
