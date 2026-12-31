@@ -21,7 +21,7 @@ async function db(key, val) {
     t.onerror = () => no(t.error);
   });
 }
-let my = { handle: '', gold: {}, cnotes: {}, goals: { rating: 1400, weekly: 10 }, algos: [], sets: [], trash: {}, starSeen: {} };
+let my = { handle: '', gold: {}, cnotes: {}, goals: { rating: 1400, weekly: 10 }, algos: [], atcoder: '', sets: [], trash: {}, starSeen: {} };
 let photos = {}, ready = false, told = false;
 let creds = null, code = {}; // kept apart from `my`, so backups never contain your API secret
 const save = () => db('my', my).catch(() => say('Could not save in this browser.'));
@@ -107,7 +107,7 @@ function chart() {
   return `<svg viewBox="0 0 800 220" role="img" aria-label="Rating history">${[lo, (lo + hi) / 2, hi].map(v => `<line x1="44" x2="790" y1="${y(v)}" y2="${y(v)}" stroke="#29282d"/><text x="0" y="${y(v) + 4}">${Math.round(v)}</text>`).join('')}<polyline fill="none" stroke="#c0303f" stroke-width="2" points="${r.map((v, i) => `${x(i)},${y(v)}`)}"/>${r.map((v, i) => `<circle cx="${x(i)}" cy="${y(v)}" r="3" fill="#e8e4dc"><title>${esc(D.rating[i].contestName)}: ${v}</title></circle>`).join('')}</svg>`;
 }
 function heat() {
-  const c = count(D.subs, s => dayKey(s.creationTimeSeconds * 1000));
+  const c = count([...D.subs.map(s => s.creationTimeSeconds * 1000), ...activity()], t => dayKey(t));
   const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - 364 - d.getDay());
   const today = new Date(); today.setHours(23, 59);
   let cells = '', months = '', week = 0, last = -1;
@@ -193,9 +193,10 @@ function setRows() {
   if (!set) return '<p class="muted">Create a set to start adding problems.</p>';
   const done = solved(ME.subs);
   const items = set.items.filter(p => !p.auto || inCaps(set, p));
-  const isDone = p => p.ext ? p.done : done.has(pid(p));
+  const elsewhere = new Set(otherSolves().map(x => x.url));
+  const isDone = p => p.ext ? p.done || elsewhere.has(clean(p.url)) : done.has(pid(p));
   const list = items.filter(p => (f.show || !isDone(p)) && (!f.srate || p.rating === +f.srate)).sort((a, b) => ((a.rating || 0) - (b.rating || 0)) * (f.sorder === 'asc' ? 1 : -1));
-  return `<h2>${esc(set.name)}: ${items.filter(isDone).length} of ${items.length} solved</h2>` + table(['Problem', 'Rating', 'Friends', 'You', ''], list.map(p => [link(p), rt(p.rating), p.by ? `<span data-tip="${esc(p.by.join(', '))}">${p.by.length} friend${p.by.length > 1 ? 's' : ''}</span>` : '–', p.ext ? `<button data-tick="${esc(pid(p))}">${p.done ? 'Solved ✓' : 'Mark solved'}</button>` : done.has(pid(p)) ? 'Solved' : 'Open', `<button data-drop="${esc(pid(p))}">Remove</button>`]), 'Nothing to show here.');
+  return `<h2>${esc(set.name)}: ${items.filter(isDone).length} of ${items.length} solved</h2>` + table(['Problem', 'Rating', 'Friends', 'You', ''], list.map(p => [link(p), rt(p.rating), p.by ? `<span data-tip="${esc(p.by.join(', '))}">${p.by.length} friend${p.by.length > 1 ? 's' : ''}</span>` : '–', p.ext ? `<button data-tick="${esc(pid(p))}">${isDone(p) ? 'Solved ✓' : 'Mark solved'}</button>` : done.has(pid(p)) ? 'Solved' : 'Open', `<button data-drop="${esc(pid(p))}">Remove</button>`]), 'Nothing to show here.');
 }
 async function syncMine() {
   if (!my.handle) return say('Save your handle in Settings to sync.');
@@ -458,7 +459,49 @@ addEventListener('paste', e => {
   if (card && files.length) { e.preventDefault(); addPhotos(card.dataset.card, files); }
 });
 
-const rowsFor = { '#algorithms': () => algoList(), '#compare': () => compareRows(), '#problems': () => problemRows(), '#solutions': solutionRows, '#practice-sets': browseRows };
+const rowsFor = { '#algorithms': () => algoList(), '#compare': () => compareRows(), '#problems': () => problemRows(), '#solutions': () => solutionRows() + `<section>${otherRows()}</section>`, '#practice-sets': browseRows };
+
+/* ---------- other sites (no ratings; yours only) ---------- */
+let atc = { user: '', subs: [] }, atcBusy = false;
+const clean = url => url.split(/[?#]/)[0].replace(/\/$/, '');
+const viewingMe = () => !my.handle || D.sample || D.user.handle === my.handle;
+const atcUrl = x => `https://atcoder.jp/contests/${x.contest_id}/tasks/${x.problem_id}`;
+function otherSolves() { // one entry per solved problem, first time only
+  if (!viewingMe()) return [];
+  const all = atc.subs.filter(x => x.result === 'AC').map(x => ({ url: atcUrl(x), name: x.problem_id, site: 'AtCoder', at: x.epoch_second * 1000 })).sort((a, b) => a.at - b.at);
+  const first = new Map();
+  all.forEach(x => { if (!first.has(x.url)) first.set(x.url, x); });
+  return [...first.values()];
+}
+const activity = () => viewingMe() ? atc.subs.map(x => x.epoch_second * 1000) : []; // every attempt, for the heatmap
+async function syncAtcoder() {
+  const user = my.atcoder;
+  if (!user || atcBusy) return;
+  atcBusy = true;
+  try {
+    if (atc.user !== user) atc = { user, subs: [] };
+    const seen = new Set(atc.subs.map(x => x.id));
+    let from = atc.subs.reduce((m, x) => Math.max(m, x.epoch_second), 0);
+    for (let page = 0; page < 40; page++) {
+      const res = await fetch(`https://kenkoooo.com/atcoder/atcoder-api/v3/user/submissions?user=${encodeURIComponent(user)}&from_second=${from}`);
+      if (!res.ok) throw new Error(`error ${res.status}`);
+      const list = await res.json();
+      list.filter(x => !seen.has(x.id)).forEach(x => { seen.add(x.id); atc.subs.push(x); });
+      if (list.length < 500) break;
+      from = Math.max(...list.map(x => x.epoch_second)) + 1;
+      await new Promise(r => setTimeout(r, 1200));
+    }
+    await db('atc', atc);
+    render(); say(atc.subs.length ? '' : 'AtCoder returned no submissions. Check the handle.');
+  } catch (e) { say(`AtCoder sync failed: ${e.message}`); }
+  atcBusy = false;
+}
+setInterval(syncAtcoder, 10 * 60000);
+function otherRows() {
+  const from = f.from ? +new Date(f.from + 'T00:00') : 0, to = f.to ? +new Date(f.to + 'T23:59:59') : Infinity;
+  const list = otherSolves().filter(x => x.at >= from && x.at <= to).reverse();
+  return `<h2>AtCoder</h2>` + table(['Date', 'Problem'], list.slice(0, f.limit).map(x => [new Date(x.at).toLocaleDateString(), `<a target="_blank" rel="noopener" href="${esc(x.url)}">${esc(x.name)}</a>`]), 'Nothing solved on AtCoder in this range.') + more(list.length);
+}
 
 /* ---------- dashboard stats ---------- */
 function statsSection() {
@@ -466,11 +509,13 @@ function statsSection() {
   [...D.subs].sort((a, b) => a.creationTimeSeconds - b.creationTimeSeconds).forEach(x => { if (x.verdict === 'OK' && !first.has(pid(x.problem))) first.set(pid(x.problem), x); });
   const day = new Date(); day.setHours(0, 0, 0, 0);
   const week = new Date(day); week.setDate(week.getDate() - (week.getDay() + 6) % 7);
-  const since = t => [...first.values()].filter(x => x.creationTimeSeconds * 1000 >= t).length;
+  const others = otherSolves();
+  const since = t => [...first.values()].filter(x => x.creationTimeSeconds * 1000 >= t).length + others.filter(x => x.at >= t).length;
+  const sites = others.reduce((o, x) => (o[x.site] = (o[x.site] || 0) + 1, o), { Codeforces: first.size });
   const rated = [...first.values()].map(x => x.problem.rating).filter(Boolean);
   window.cpStats = { today: since(+day), week: since(+week) };
   const tile = (label, v) => `<div class="tile"><b>${v}</b><span>${label}</span></div>`;
-  return `<section><h2>Stats</h2><div class="tiles">${tile('Solved today', window.cpStats.today)}${tile('Solved this week', window.cpStats.week)}${tile('Highest rated solve', rated.length ? Math.max(...rated) : '–')}${tile('Lowest rated solve', rated.length ? Math.min(...rated) : '–')}</div></section>`;
+  return `<section><h2>Stats</h2><div class="tiles">${tile('Solved today', window.cpStats.today)}${tile('Solved this week', window.cpStats.week)}${tile('Highest rated solve', rated.length ? Math.max(...rated) : '–')}${tile('Lowest rated solve', rated.length ? Math.min(...rated) : '–')}${tile('Total solved, all sites', first.size + others.length)}${Object.entries(sites).map(([k, v]) => tile(esc(k), v)).join('')}</div></section>`;
 }
 
 /* ---------- algorithms ---------- */
@@ -518,10 +563,13 @@ const select = (name, opts) => `<select data-f="${name}" aria-label="${name}">${
 const views = {
   dashboard() {
     const u = D.user;
-    return `<section class="lead"><div><p class="muted">${esc(u.handle)} · ${esc(u.rank || 'unrated')}</p><div class="big">${u.rating ?? '–'}</div><p class="muted">Max ${u.maxRating ?? '–'} · ${solved().size} solved</p></div><div>${chart()}</div></section>
+    return `<section class="lead"><div><p class="muted">${esc(u.handle)} · ${esc(u.rank || 'unrated')}</p><div class="big">${u.rating ?? '–'}</div><p class="muted">Max ${u.maxRating ?? '–'} · ${solved().size + otherSolves().length} solved</p></div><div>${chart()}</div></section>
     <div class="cols today"><section><h2>Due for revision</h2>${due().slice(0, 5).map(g => `<div class="row">${link(g.p)}<a href="#gold-problems">Review</a></div>`).join('') || '<p class="muted">Nothing due. Mark problems Gold to schedule them.</p>'}</section>
     <section><h2>Next contests</h2>${upcoming().slice(0, 3).map(c => `<div class="row"><span>${esc(c.name)}</span><span class="muted">${when(c.startTimeSeconds)}</span></div>`).join('') || '<p class="muted">None loaded.</p>'}</section></div>
-    <section><h2>Recent submissions</h2>${table(['Problem', 'Verdict', 'When'], D.subs.slice(0, 8).map(s => [link(s.problem), esc((s.verdict || 'TESTING').replaceAll('_', ' ').toLowerCase()), new Date(s.creationTimeSeconds * 1000).toLocaleDateString()]), 'No submissions yet.')}</section>
+    <section><h2>Recent submissions</h2>${table(['Problem', 'Verdict', 'When'], [
+      ...D.subs.slice(0, 8).map(s => ({ at: s.creationTimeSeconds * 1000, cells: [link(s.problem), esc((s.verdict || 'TESTING').replaceAll('_', ' ').toLowerCase())] })),
+      ...(viewingMe() ? atc.subs.map(x => ({ at: x.epoch_second * 1000, cells: [`<a target="_blank" rel="noopener" href="${esc(atcUrl(x))}">${esc(x.problem_id)}</a> <span class="muted">AtCoder</span>`, esc(x.result)] })) : []),
+    ].sort((a, b) => b.at - a.at).slice(0, 8).map(r => [...r.cells, new Date(r.at).toLocaleDateString()]), 'No submissions yet.')}</section>
     ${statsSection()}
     <section><h2>Practice, last 12 months</h2>${heat()}</section>`;
   },
@@ -534,7 +582,7 @@ const views = {
     return `<div class="filters"><input id="glink" placeholder="Paste a problem link (gym works too)" aria-label="Problem link" size="34"><input id="gname" placeholder="Name (optional)" aria-label="Problem name"><button data-act="link">Add as Gold</button></div><div class="filters">${select('gtag', [['', 'All topics'], ...tags.map(t => [t, t])])}<input data-f="grate" type="number" step="100" placeholder="Only rating" value="${esc(f.grate)}">${select('gsort', [['', 'Order added'], ['asc', 'Rating low to high'], ['desc', 'Rating high to low']])}</div><div id="glist">${goldRows()}</div>`;
   },
   solutions() {
-    return `<div class="filters"><label>From <input type="date" data-f="from" value="${esc(f.from)}"></label><label>To <input type="date" data-f="to" value="${esc(f.to)}"></label>${select('all', [['', 'Accepted only'], ['1', 'All verdicts']])}<button data-act="code">Load my code</button></div><div id="rows">${solutionRows()}</div>`;
+    return `<div class="filters"><label>From <input type="date" data-f="from" value="${esc(f.from)}"></label><label>To <input type="date" data-f="to" value="${esc(f.to)}"></label>${select('all', [['', 'Accepted only'], ['1', 'All verdicts']])}<button data-act="code">Load my code</button></div><div id="rows">${solutionRows()}<section>${otherRows()}</section></div>`;
   },
   'practice-sets'() {
     const set = curSet();
@@ -573,12 +621,12 @@ const views = {
     const week = new Date(); week.setHours(0, 0, 0, 0); week.setDate(week.getDate() - (week.getDay() + 6) % 7);
     const first = {};
     ME.subs.filter(s => s.verdict === 'OK').forEach(s => { const k = pid(s.problem); first[k] = Math.min(first[k] || Infinity, s.creationTimeSeconds * 1000); });
-    const n = Object.values(first).filter(t => t >= week).length;
+    const n = Object.values(first).filter(t => t >= week).length + otherSolves().filter(x => x.at >= week).length;
     const goal = (label, key, now) => `<section><h2>${label}</h2><p>${now} of <input type="number" min="1" data-goal="${key}" value="${+my.goals[key]}" aria-label="${label} target"></p><div class="bar"><span></span><span><i style="width:${Math.min(100, now / my.goals[key] * 100)}%"></i></span><span></span></div></section>`;
     return goal('Target rating', 'rating', ME.rating.at(-1)?.newRating || 0) + goal('New problems this week', 'weekly', n);
   },
   settings() {
-    return `<section><h2>Opening scene</h2><button data-act="replay">Play it again</button></section><section><h2>Backup</h2><p class="muted">Gold Problems, notes and goals stay in this browser. Export them regularly.</p><div class="filters"><button data-act="export">Export JSON</button><input type="file" id="import" accept=".json" aria-label="Import backup"></div></section><section><h2>Codeforces API key</h2><p class="muted">${creds ? 'A key is saved in this browser.' : 'Needed to show your own code. Create one at codeforces.com/settings/api.'} It is never included in backups.</p><div class="filters"><input id="key" type="password" placeholder="Key" aria-label="API key"><input id="secret" type="password" placeholder="Secret" aria-label="API secret"><button data-act="creds">Save key</button><button data-act="nocreds">Delete key and code</button></div></section><section><h2>My handle</h2><p class="muted">Compare and sync always use this: ${esc(my.handle || 'not set')}</p><div class="filters"><input id="myh" placeholder="Your handle" aria-label="Your handle"><button data-act="myh">Save my handle</button></div></section><section><h2>Sample data</h2><button data-act="forget">Forget handle and show sample data</button></section>`;
+    return `<section><h2>Opening scene</h2><button data-act="replay">Play it again</button></section><section><h2>Backup</h2><p class="muted">Gold Problems, notes and goals stay in this browser. Export them regularly.</p><div class="filters"><button data-act="export">Export JSON</button><input type="file" id="import" accept=".json" aria-label="Import backup"></div></section><section><h2>Codeforces API key</h2><p class="muted">${creds ? 'A key is saved in this browser.' : 'Needed to show your own code. Create one at codeforces.com/settings/api.'} It is never included in backups.</p><div class="filters"><input id="key" type="password" placeholder="Key" aria-label="API key"><input id="secret" type="password" placeholder="Secret" aria-label="API secret"><button data-act="creds">Save key</button><button data-act="nocreds">Delete key and code</button></div></section><section><h2>My handle</h2><p class="muted">Compare and sync always use this: ${esc(my.handle || 'not set')}</p><div class="filters"><input id="myh" placeholder="Your handle" aria-label="Your handle"><button data-act="myh">Save my handle</button></div></section><section><h2>AtCoder handle</h2><p class="muted">${esc(my.atcoder || 'Not set')}. Counted in your stats; no AtCoder rating is shown.</p><div class="filters"><input id="atch" placeholder="AtCoder handle" aria-label="AtCoder handle"><button data-act="atc">Save and sync</button></div></section><section><h2>Sample data</h2><button data-act="forget">Forget handle and show sample data</button></section>`;
   }
 };
 const ICONS0 = ['M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z', 'M9 7l-5 5 5 5M15 7l5 5-5 5', 'M12 3l2.7 5.8 6.3.7-4.7 4.3 1.3 6.2-5.6-3.2L6.4 20l1.3-6.2L3 9.5l6.3-.7z', 'M6 3h9l4 4v14H6zM9 12h7M9 16h7', 'M12 3l9 5-9 5-9-5zM3 13l9 5 9-5', 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5', 'M4 20V10M10 20V4M16 20v-7M21 20H3', 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8', 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4'];
@@ -659,6 +707,7 @@ document.addEventListener('click', e => {
     if (lo && hi && lo > hi) return say('The lower limit is above the upper limit.');
     my.sets.push({ name, items: [], lo, hi, peers: [] }); save(); return render();
   }
+  if (act === 'atc') { my.atcoder = $('#atch').value.trim(); atc = { user: '', subs: [] }; db('atc', atc); save(); render(); return syncAtcoder(); }
   if (algo) return algoAction(algo, at === undefined ? -1 : +at);
   if (tick) { const p = curSet().items.find(p => pid(p) === tick); p.done = !p.done; save(); $('#set').innerHTML = setRows(); return; }
   if (act === 'code') return loadCode();
@@ -763,5 +812,7 @@ document.addEventListener('change', async e => {
   window.sensei?.greet(due().length);
   if (my.handle) await loadUser(my.handle);
   loadShared();
+  try { atc = (await db('atc')) || atc; render(); } catch {}
+  syncAtcoder();
   syncPeers();
 })();
