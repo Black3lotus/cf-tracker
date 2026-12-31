@@ -1,6 +1,6 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-const PAGES = ['Dashboard', 'Problems', 'Gold Problems', 'Solutions', 'Practice Sets', 'Peers', 'Compare', 'Contests', 'Analytics', 'Goals', 'Settings'];
+const PAGES = ['Dashboard', 'Problems', 'Gold Problems', 'Solutions', 'Practice Sets', 'Algorithms', 'Peers', 'Compare', 'Contests', 'Analytics', 'Goals', 'Settings'];
 const slug = p => p.toLowerCase().replace(' ', '-');
 const DAY = 864e5, GAPS = [3, 10, 30];
 
@@ -21,7 +21,7 @@ async function db(key, val) {
     t.onerror = () => no(t.error);
   });
 }
-let my = { handle: '', gold: {}, cnotes: {}, goals: { rating: 1400, weekly: 10 }, sets: [], trash: {}, starSeen: {} };
+let my = { handle: '', gold: {}, cnotes: {}, goals: { rating: 1400, weekly: 10 }, algos: [], sets: [], trash: {}, starSeen: {} };
 let photos = {}, ready = false, told = false;
 let creds = null, code = {}; // kept apart from `my`, so backups never contain your API secret
 const save = () => db('my', my).catch(() => say('Could not save in this browser.'));
@@ -61,7 +61,7 @@ function sample() {
 }
 let D = { ...sample(), contests: [], problems: [] };
 const pid = p => `${p.contestId}${p.index}`;
-const href = p => String(p.url).startsWith('https://codeforces.com/') ? p.url : `https://codeforces.com/${p.contestId >= 100000 ? `gym/${+p.contestId}/problem` : `problemset/problem/${+p.contestId}`}/${p.index}`;
+const href = p => String(p.url).startsWith('https://codeforces.com/') || (p.ext && /^https?:\/\//.test(p.url)) ? p.url : `https://codeforces.com/${p.contestId >= 100000 ? `gym/${+p.contestId}/problem` : `problemset/problem/${+p.contestId}`}/${p.index}`;
 const link = p => `<a target="_blank" rel="noopener" href="${esc(href(p))}">${esc(p.name)}</a>`;
 let ME = { subs: [], rating: [] }; // always your own handle
 const rt = r => r ? `<span class="rt r${r < 1200 ? 1 : r < 1400 ? 2 : r < 1600 ? 3 : r < 1900 ? 4 : 5}">${+r}</span>` : '–';
@@ -193,8 +193,9 @@ function setRows() {
   if (!set) return '<p class="muted">Create a set to start adding problems.</p>';
   const done = solved(ME.subs);
   const items = set.items.filter(p => !p.auto || inCaps(set, p));
-  const list = items.filter(p => (f.show || !done.has(pid(p))) && (!f.srate || p.rating === +f.srate)).sort((a, b) => ((a.rating || 0) - (b.rating || 0)) * (f.sorder === 'asc' ? 1 : -1));
-  return `<h2>${esc(set.name)}: ${items.filter(p => done.has(pid(p))).length} of ${items.length} solved</h2>` + table(['Problem', 'Rating', 'Friends', 'You', ''], list.map(p => [link(p), rt(p.rating), p.by ? `<span data-tip="${esc(p.by.join(', '))}">${p.by.length} friend${p.by.length > 1 ? 's' : ''}</span>` : '–', done.has(pid(p)) ? 'Solved' : 'Open', `<button data-drop="${esc(pid(p))}">Remove</button>`]), 'Nothing to show here.');
+  const isDone = p => p.ext ? p.done : done.has(pid(p));
+  const list = items.filter(p => (f.show || !isDone(p)) && (!f.srate || p.rating === +f.srate)).sort((a, b) => ((a.rating || 0) - (b.rating || 0)) * (f.sorder === 'asc' ? 1 : -1));
+  return `<h2>${esc(set.name)}: ${items.filter(isDone).length} of ${items.length} solved</h2>` + table(['Problem', 'Rating', 'Friends', 'You', ''], list.map(p => [link(p), rt(p.rating), p.by ? `<span data-tip="${esc(p.by.join(', '))}">${p.by.length} friend${p.by.length > 1 ? 's' : ''}</span>` : '–', p.ext ? `<button data-tick="${esc(pid(p))}">${p.done ? 'Solved ✓' : 'Mark solved'}</button>` : done.has(pid(p)) ? 'Solved' : 'Open', `<button data-drop="${esc(pid(p))}">Remove</button>`]), 'Nothing to show here.');
 }
 async function syncMine() {
   if (!my.handle) return say('Save your handle in Settings to sync.');
@@ -398,8 +399,18 @@ function addByLink() {
   setGold(pid(p), true, p); save(); render(); say(`${pid(p)} is Gold.`);
 }
 function addToSet() {
-  const set = curSet(), p = fromLink($('#slink').value);
+  const set = curSet(), text = $('#slink').value.trim(), name = $('#sname').value.trim(), rating = +$('#srating').value || undefined;
+  let p;
+  if (/codeforces\.com\/.*problem/.test(text)) p = fromLink(text, name);
+  else {
+    let u;
+    try { u = new URL(text); } catch { return say('Paste a full problem link, starting with https://'); }
+    if (!/^https?:$/.test(u.protocol)) return say('Only web links can be added.');
+    const site = u.hostname.replace('www.', '');
+    p = { ext: true, contestId: 'ext:', index: u.href, url: u.href, name: name || `${u.pathname.split('/').filter(Boolean).pop() || site} (${site})`, tags: [] };
+  }
   if (!p) return;
+  if (rating) p.rating = rating;
   if (set.items.some(x => pid(x) === pid(p))) return say('Already in this set.');
   set.items.push(p); set.removed = (set.removed || []).filter(k => k !== pid(p)); save(); render();
   say(solved(ME.subs).has(pid(p)) ? 'Added. You already solved it, so choose “Show solved” to see it.' : `Added ${pid(p)}.`);
@@ -447,10 +458,48 @@ addEventListener('paste', e => {
   if (card && files.length) { e.preventDefault(); addPhotos(card.dataset.card, files); }
 });
 
-const rowsFor = { '#compare': () => compareRows(), '#problems': () => problemRows(), '#solutions': solutionRows, '#practice-sets': browseRows };
+const rowsFor = { '#algorithms': () => algoList(), '#compare': () => compareRows(), '#problems': () => problemRows(), '#solutions': solutionRows, '#practice-sets': browseRows };
+
+/* ---------- dashboard stats ---------- */
+function statsSection() {
+  const first = new Map();
+  [...D.subs].sort((a, b) => a.creationTimeSeconds - b.creationTimeSeconds).forEach(x => { if (x.verdict === 'OK' && !first.has(pid(x.problem))) first.set(pid(x.problem), x); });
+  const day = new Date(); day.setHours(0, 0, 0, 0);
+  const week = new Date(day); week.setDate(week.getDate() - (week.getDay() + 6) % 7);
+  const since = t => [...first.values()].filter(x => x.creationTimeSeconds * 1000 >= t).length;
+  const rated = [...first.values()].map(x => x.problem.rating).filter(Boolean);
+  window.cpStats = { today: since(+day), week: since(+week) };
+  const tile = (label, v) => `<div class="tile"><b>${v}</b><span>${label}</span></div>`;
+  return `<section><h2>Stats</h2><div class="tiles">${tile('Solved today', window.cpStats.today)}${tile('Solved this week', window.cpStats.week)}${tile('Highest rated solve', rated.length ? Math.max(...rated) : '–')}${tile('Lowest rated solve', rated.length ? Math.min(...rated) : '–')}</div></section>`;
+}
+
+/* ---------- algorithms ---------- */
+const LANGS = { cpp: 'C++', py: 'Python', java: 'Java' };
+let editing = -1;
+function algoList() {
+  const q = (f.aq || '').toLowerCase();
+  const rows = my.algos.map((a, i) => ({ ...a, i })).filter(a => `${a.title} ${a.topic} ${LANGS[a.lang]}`.toLowerCase().includes(q));
+  return rows.map(a => `<div class="note"><details><summary><b>${esc(a.title)}</b> <span class="muted">${esc(a.topic)} · ${LANGS[a.lang] || ''}</span></summary><pre class="wide">${esc(a.code)}</pre></details>
+    <div class="filters"><button data-algo="copy" data-i="${a.i}">Copy</button><button data-algo="down" data-i="${a.i}">Download</button>${a.path ? `<a class="btn" href="vscode://file/${esc(encodeURI(a.path.replaceAll('\\', '/').replace(/^\//, '')))}">Open in VS Code</a>` : ''}<button data-algo="edit" data-i="${a.i}">Edit</button><button data-algo="del" data-i="${a.i}">Delete</button></div></div>`).join('') || '<p class="empty">No algorithms yet. Save your sieve first.</p>';
+}
+function algoAction(kind, i) {
+  const a = my.algos[i];
+  if (kind === 'save') {
+    const title = $('#atitle').value.trim(), source = $('#acode').value;
+    if (!title || !source.trim()) return say('A title and code are both needed.');
+    const item = { title, topic: $('#atopic').value.trim(), lang: $('#alang').value, path: $('#apath').value.trim().replace(/^"|"$/g, ''), code: source };
+    if (editing >= 0) my.algos[editing] = item; else my.algos.push(item);
+    editing = -1; save(); return render();
+  }
+  if (kind === 'edit') { editing = i; render(); return scrollTo(0, 0); }
+  if (kind === 'del') { if (confirm(`Delete “${a.title}”?`)) { my.algos.splice(i, 1); editing = -1; save(); render(); } return; }
+  if (kind === 'copy') return navigator.clipboard.writeText(a.code).then(() => say('Copied.'), () => say('Could not copy.'));
+  const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([a.code], { type: 'text/plain' })), download: a.lang === 'java' ? (a.code.match(/public\s+class\s+(\w+)/)?.[1] || 'Main') + '.java' : a.title.replace(/\W+/g, '_') + '.' + a.lang });
+  link.click();
+}
 
 /* ---------- pages ---------- */
-let f = { q: '', tag: '', min: '', max: '', state: '', group: 'topic', from: '', to: '', all: '', set: '0', tag2: '', min2: '', max2: '', from2: '', to2: '', phase: '', limit: 100, months: '', gtag: '', grate: '', gsort: '', srate: '', sorder: 'asc', show: '', tm: '5', mm: '4', rmode: 'eq', ts: '', ms: '', grm: 'min', gv: '', gv2: '' };
+let f = { q: '', tag: '', min: '', max: '', state: '', group: 'topic', from: '', to: '', all: '', set: '0', tag2: '', min2: '', max2: '', from2: '', to2: '', phase: '', limit: 100, months: '', aq: '', gtag: '', grate: '', gsort: '', srate: '', sorder: 'asc', show: '', tm: '5', mm: '4', rmode: 'eq', ts: '', ms: '', grm: 'min', gv: '', gv2: '' };
 const more = n => n > f.limit ? `<p><button data-act="more">Show more (${n - f.limit} left)</button></p>` : '';
 function problemRows() {
   const done = solved(ME.subs);
@@ -473,6 +522,7 @@ const views = {
     <div class="cols today"><section><h2>Due for revision</h2>${due().slice(0, 5).map(g => `<div class="row">${link(g.p)}<a href="#gold-problems">Review</a></div>`).join('') || '<p class="muted">Nothing due. Mark problems Gold to schedule them.</p>'}</section>
     <section><h2>Next contests</h2>${upcoming().slice(0, 3).map(c => `<div class="row"><span>${esc(c.name)}</span><span class="muted">${when(c.startTimeSeconds)}</span></div>`).join('') || '<p class="muted">None loaded.</p>'}</section></div>
     <section><h2>Recent submissions</h2>${table(['Problem', 'Verdict', 'When'], D.subs.slice(0, 8).map(s => [link(s.problem), esc((s.verdict || 'TESTING').replaceAll('_', ' ').toLowerCase()), new Date(s.creationTimeSeconds * 1000).toLocaleDateString()]), 'No submissions yet.')}</section>
+    ${statsSection()}
     <section><h2>Practice, last 12 months</h2>${heat()}</section>`;
   },
   problems() {
@@ -489,7 +539,7 @@ const views = {
   'practice-sets'() {
     const set = curSet();
     return `<div class="filters"><input id="setName" placeholder="New set name" aria-label="New set name"><button data-act="newset">Create set</button>${my.sets.length ? select('set', my.sets.map((x, i) => [String(i), x.name])) + `<button data-rename="${+f.set || 0}">Rename</button>` : ''}</div>
-    <section><div class="filters"><input data-f="srate" type="number" step="100" placeholder="Only rating" value="${esc(f.srate)}">${select('sorder', [['asc', 'Rating low to high'], ['desc', 'Rating high to low']])}${select('show', [['', 'Hide solved'], ['1', 'Show solved']])}<button data-act="sync">Sync</button></div>${set ? '<div class="filters"><input id="slink" placeholder="Paste a problem link" aria-label="Problem link" size="34"><button data-act="setlink">Add by link</button></div>' : ''}<div id="set">${setRows()}</div></section>
+    <section><div class="filters"><input data-f="srate" type="number" step="100" placeholder="Only rating" value="${esc(f.srate)}">${select('sorder', [['asc', 'Rating low to high'], ['desc', 'Rating high to low']])}${select('show', [['', 'Hide solved'], ['1', 'Show solved']])}<button data-act="sync">Sync</button></div>${set ? '<div class="filters"><input id="slink" placeholder="Problem link from any site" aria-label="Problem link" size="34"><input id="sname" placeholder="Name (optional)" aria-label="Problem name"><input id="srating" type="number" placeholder="Rating (optional)" aria-label="Problem rating"><button data-act="setlink">Add by link</button></div>' : ''}<div id="set">${setRows()}</div></section>
     <section><h2>Add from a profile</h2><div class="filters"><input id="peer" placeholder="Any Codeforces handle" aria-label="Profile handle" value="${esc(peer.handle)}"><button data-act="peer">Browse</button><input data-f="tag2" placeholder="Topic" value="${esc(f.tag2)}"><label>Rating ${select('rmode', [['eq', 'exactly'], ['min', 'and above'], ['max', 'and below'], ['between', 'between']])}</label><input data-f="min2" type="number" step="100" placeholder="e.g. 1500" value="${esc(f.min2)}"><input data-f="max2" type="number" step="100" placeholder="Upper (between only)" value="${esc(f.max2)}"></div><div class="filters"><label>Their first <input data-f="months" type="number" min="1" value="${esc(f.months)}" aria-label="Their first months"> months</label><label>From <input type="date" data-f="from2" value="${esc(f.from2)}"></label><label>To <input type="date" data-f="to2" value="${esc(f.to2)}"></label></div><div id="rows">${browseRows()}</div></section>`;
   },
   peers() {
@@ -500,6 +550,13 @@ const views = {
   },
   compare() {
     return `<div class="filters"><input id="rival" placeholder="Their handle" aria-label="Their handle" value="${esc(rival?.handle)}"><button data-act="rival">Compare</button></div><div class="filters"><label>Theirs: <input data-f="tm" type="number" min="1" value="${esc(f.tm)}"> months from <input data-f="ts" type="month" placeholder="YYYY-MM" value="${esc(f.ts)}"></label></div><div class="filters"><label>Yours: <input data-f="mm" type="number" min="1" value="${esc(f.mm)}"> months from <input data-f="ms" type="month" placeholder="YYYY-MM" value="${esc(f.ms)}"></label></div><p class="muted">Leave a starting month blank to begin at that person's first submission.</p><div></div><div id="rows">${compareRows()}</div>`;
+  },
+  algorithms() {
+    const a = my.algos[editing] || { title: '', topic: '', lang: 'cpp', path: '', code: '' };
+    return `<section><h2>${editing >= 0 ? 'Edit algorithm' : 'Save an algorithm'}</h2><div class="filters"><input id="atitle" placeholder="Title, e.g. Sieve" aria-label="Title" value="${esc(a.title)}"><input id="atopic" placeholder="Topic" aria-label="Topic" value="${esc(a.topic)}"><select id="alang" aria-label="Language">${Object.entries(LANGS).map(([v, t]) => `<option value="${v}" ${v === a.lang ? 'selected' : ''}>${t}</option>`).join('')}</select><label>Load from a file <input type="file" id="afile" accept=".cpp,.cc,.py,.java"></label></div>
+      <textarea id="acode" class="code tall" placeholder="Paste code here" aria-label="Code" spellcheck="false">${esc(a.code)}</textarea>
+      <div class="filters"><input id="apath" size="48" placeholder="Full file path on this computer (for Open in VS Code)" aria-label="File path" value="${esc(a.path)}"><button data-algo="save">Save</button></div></section>
+      <div class="filters"><input data-f="aq" placeholder="Search title, topic or language" aria-label="Search" value="${esc(f.aq)}"></div><div id="rows">${algoList()}</div>`;
   },
   contests() {
     return `<section><h2>Upcoming</h2>${calendar(upcoming())}</section><section><h2>Your contests</h2>${[...D.rating].reverse().slice(0, 30).map(c => `<div class="note">${esc(c.contestName)} <span class="muted">rank ${c.rank}, rating ${c.newRating}</span><textarea data-cnote="${+c.contestId}" aria-label="Contest notes" placeholder="What went wrong?">${esc(my.cnotes[c.contestId])}</textarea></div>`).join('') || '<p class="muted">No rated contests yet.</p>'}</section>`;
@@ -527,13 +584,14 @@ const views = {
 const ICONS0 = ['M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z', 'M9 7l-5 5 5 5M15 7l5 5-5 5', 'M12 3l2.7 5.8 6.3.7-4.7 4.3 1.3 6.2-5.6-3.2L6.4 20l1.3-6.2L3 9.5l6.3-.7z', 'M6 3h9l4 4v14H6zM9 12h7M9 16h7', 'M12 3l9 5-9 5-9-5zM3 13l9 5 9-5', 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5', 'M4 20V10M10 20V4M16 20v-7M21 20H3', 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8', 'M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4'];
 const ICONS = [...ICONS0.slice(0, 5), 'M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4', ...ICONS0.slice(5)];
 ICONS.splice(5, 0, 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M2 21c0-4 3-6 7-6s7 2 7 6M17 4a4 4 0 0 1 0 7M18 15c3 .5 4 3 4 6');
+ICONS.splice(5, 0, 'M8 4c-3 0-1 7-4 8 3 1 1 8 4 8M16 4c3 0 1 7 4 8-3 1-1 8-4 8');
 const icon = i => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[i]}"/></svg>`;
 function render() {
   const page = PAGES.find(p => '#' + slug(p) === location.hash) || PAGES[0];
   $('#title').textContent = page;
   queueMicrotask(() => window.sensei?.page(page));
   if (page === 'Practice Sets' && my.lastSet !== f.set) { my.lastSet = f.set; save(); }
-  $('#nav').innerHTML = PAGES.map((p, i) => ({ 1: '<h3>Practice</h3>', 5: '<h3>People</h3>', 7: '<h3>Progress</h3>', 10: '<hr>' }[i] || '') + `<a href="#${slug(p)}" ${p === page ? 'aria-current="page"' : ''}>${icon(i)}${p}</a>`).join('');
+  $('#nav').innerHTML = PAGES.map((p, i) => ({ 1: '<h3>Practice</h3>', 6: '<h3>People</h3>', 8: '<h3>Progress</h3>', 11: '<hr>' }[i] || '') + `<a href="#${slug(p)}" ${p === page ? 'aria-current="page"' : ''}>${icon(i)}${p}</a>`).join('');
   $('#view').innerHTML = (D.sample ? '<p class="muted">Sample data. Enter your handle above to load your own.</p><br>' : '') + views[slug(page)]();
 }
 
@@ -575,7 +633,7 @@ document.addEventListener('pointermove', e => {
 $('#handleForm').onsubmit = e => { e.preventDefault(); const h = e.target.handle.value.trim(); if (h) loadUser(h); };
 onhashchange = () => { f.limit = 100; const m = $('main'); m.style.animation = 'none'; m.offsetWidth; m.style.animation = ''; render(); };
 document.addEventListener('click', e => {
-  const { gold, review, act, add, drop, open, unfriend, rename, unphoto, panel: card, tab, more: extra } = e.target.dataset;
+  const { algo, i: at, tick, gold, review, act, add, drop, open, unfriend, rename, unphoto, panel: card, tab, more: extra } = e.target.dataset;
   if (card) { opened = opened.key === card && opened.tab === tab ? {} : { key: card, tab }; $('#glist').innerHTML = goldRows(); return; }
   if (extra) { opened.add = true; $('#glist').innerHTML = goldRows(); return; }
   if (act === 'setlink') return addToSet();
@@ -601,6 +659,8 @@ document.addEventListener('click', e => {
     if (lo && hi && lo > hi) return say('The lower limit is above the upper limit.');
     my.sets.push({ name, items: [], lo, hi, peers: [] }); save(); return render();
   }
+  if (algo) return algoAction(algo, at === undefined ? -1 : +at);
+  if (tick) { const p = curSet().items.find(p => pid(p) === tick); p.done = !p.done; save(); $('#set').innerHTML = setRows(); return; }
   if (act === 'code') return loadCode();
   if (act === 'replay') return window.playIntro(true);
   if (act === 'sync') return syncMine();
@@ -662,6 +722,13 @@ document.addEventListener('input', e => {
   save();
 });
 document.addEventListener('change', async e => {
+  if (e.target.id === 'afile' && e.target.files[0]) {
+    const file = e.target.files[0], ext = file.name.split('.').pop();
+    $('#acode').value = await file.text();
+    $('#alang').value = ext === 'py' ? 'py' : ext === 'java' ? 'java' : 'cpp';
+    if (!$('#atitle').value) $('#atitle').value = file.name.replace(/\.\w+$/, '');
+    return;
+  }
   if (['tm', 'mm', 'ts', 'ms'].includes(e.target.dataset.f)) window.sensei?.duel(duelData());
   const key = e.target.dataset.goal;
   const id = e.target.dataset.days;

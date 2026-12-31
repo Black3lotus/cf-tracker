@@ -87,14 +87,15 @@
         if (document.getElementById('intro')) return;
         const box = document.body.appendChild(Object.assign(document.createElement('div'), { id: 'intro' }));
         box.innerHTML = '<canvas aria-hidden="true"></canvas><button>Skip</button>';
+        let music = false;
+        try { music = localStorage.getItem('introMusic') === '1'; } catch { }
         const c = box.firstChild, x = c.getContext('2d');
         const far = puff('rgba(130,18,34,.42)'), near = puff('rgba(16,3,8,.96)');
         const embers = Array.from({ length: 110 }, () => [Math.random(), Math.random(), Math.random()]);
         let start, done = false, timer;
-        const end = () => { if (done) return; done = true; clearTimeout(timer); box.classList.add('gone'); setTimeout(() => box.remove(), 900); };
+        const end = () => { if (done) return; done = true; window.introMusic?.stop(); clearTimeout(timer); box.classList.add('gone'); setTimeout(() => box.remove(), 900); };
         box.lastChild.onclick = end;
         addEventListener('keydown', e => e.key === 'Escape' && end(), { once: true });
-        timer = setTimeout(end, 8200);
         const frame = ms => {
             start ??= ms;
             const t = (ms - start) / 1000, w = innerWidth, h = innerHeight, d = Math.min(devicePixelRatio || 1, 1.5);
@@ -154,7 +155,11 @@
             if (t > 7.2) end();
             if (!done) requestAnimationFrame(frame);
         };
-        requestAnimationFrame(frame);
+        const begin = () => { timer = setTimeout(end, 8200); requestAnimationFrame(frame); };
+        if (!music) return begin();
+        // browsers only allow sound after a click, so wait for one
+        const enter = box.appendChild(Object.assign(document.createElement('button'), { textContent: 'Enter', className: 'enter' }));
+        enter.onclick = () => { enter.remove(); window.introMusic?.play(); begin(); };
     }
 
     /* ----- the shadow behind the app ----- */
